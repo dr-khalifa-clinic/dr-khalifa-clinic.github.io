@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl"><head><meta charset="utf-8">
+<!-- This site is hosted on Netlify. Anyone can build and deploy a site
+     like this one for free: https://netlify.new/?utm_campaign=loops&utm_source=ai-legible&utm_medium=owned&utm_content=comment&utm_id=dd1f70ba-20fd-4347-b378-619a845014b0
+     Netlify hosting facts for this site: static/SSR served via Netlify Edge. -->
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
+<meta name="theme-color" content="#0b7fb8">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<title>عيادة الأسنان</title>
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;font-family:system-ui,"Segoe UI",Tahoma,Arial,sans-serif;background:#f1f5f9;color:#0f172a;padding-bottom:70px}
+header{background:#0b7fb8;color:#fff;padding:14px 16px;font-size:18px;font-weight:700;position:sticky;top:0;z-index:5;display:flex;justify-content:space-between;align-items:center}
+header button{background:none;border:0;color:#fff;font-size:15px}
+main{padding:12px}
+nav{position:fixed;bottom:0;left:0;right:0;background:#fff;display:flex;border-top:1px solid #cbd5e1;z-index:5}
+nav button{flex:1;padding:12px 0;border:0;background:none;font-size:13px;color:#475569}
+nav button.on{color:#0b7fb8;font-weight:700;border-top:3px solid #0b7fb8}
+.card{background:#fff;border-radius:12px;padding:12px;margin-bottom:10px;box-shadow:0 1px 2px #0002}
+.row{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.muted{color:#64748b;font-size:13px}
+input,select,textarea{width:100%;padding:11px;border:1px solid #cbd5e1;border-radius:8px;font-size:16px;margin:4px 0 10px;background:#fff;font-family:inherit}
+label{font-size:13px;color:#475569}
+.btn{background:#0b7fb8;color:#fff;border:0;border-radius:8px;padding:11px 16px;font-size:15px;font-family:inherit}
+.btn.g{background:#e2e8f0;color:#0f172a}.btn.r{background:#dc2626}.btn.s{padding:6px 10px;font-size:13px}
+.fab{position:fixed;bottom:76px;left:16px;width:56px;height:56px;border-radius:50%;font-size:30px;background:#0b7fb8;color:#fff;border:0;box-shadow:0 3px 8px #0005;z-index:6}
+.tag{display:inline-block;padding:2px 8px;border-radius:99px;font-size:12px;background:#e0f2fe;color:#075985}
+.tag.done{background:#dcfce7;color:#166534}.tag.cancel{background:#fee2e2;color:#991b1b}
+.modal{position:fixed;inset:0;background:#0007;z-index:20;display:flex;align-items:flex-end}
+.modal>div{background:#fff;width:100%;max-height:92vh;overflow:auto;border-radius:16px 16px 0 0;padding:16px}
+h3{margin:4px 0 10px}
+.thumb{width:84px;height:84px;object-fit:cover;border-radius:8px;border:1px solid #cbd5e1}
+.files{display:flex;flex-wrap:wrap;gap:8px}
+.empty{text-align:center;color:#64748b;padding:30px 0}
+</style></head><body>
+<header><span id="title">المواعيد</span><button onclick="backup()">نسخة احتياطية</button></header>
+<main id="main"></main>
+<nav>
+<button data-t="appts" class="on" onclick="go('appts')">📅<br>المواعيد</button>
+<button data-t="patients" onclick="go('patients')">👥<br>المرضى</button>
+<button data-t="more" onclick="go('more')">⚙️<br>المزيد</button>
+</nav>
+<button class="fab" id="fab" onclick="fabAction()">+</button>
+<div id="modal"></div>
+<script>
+// ---------- storage (IndexedDB) ----------
+let db;
+const STORES=['patients','appts','visits','files'];
+function openDB(){return new Promise((res,rej)=>{
+ const r=indexedDB.open('clinic',1);
+ r.onupgradeneeded=()=>{STORES.forEach(s=>r.result.createObjectStore(s,{keyPath:'id'}))};
+ r.onsuccess=()=>{db=r.result;res()};r.onerror=()=>rej(r.error)})}
+const tx=(s,m)=>db.transaction(s,m).objectStore(s);
+const req=r=>new Promise((res,rej)=>{r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const all=s=>req(tx(s).getAll());
+const put=(s,o)=>req(tx(s,'readwrite').put(o));
+const del=(s,id)=>req(tx(s,'readwrite').delete(id));
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>{const d=new Date();d.setMinutes(d.getMinutes()-d.getTimezoneOffset());return d.toISOString().slice(0,10)};
+const fmtD=d=>d?new Date(d+'T00:00').toLocaleDateString('ar-EG',{weekday:'long',day:'numeric',month:'long'}):'';
+const ST={booked:'محجوز',done:'تم',cancel:'ملغي'};
+// ---------- state ----------
+let tab='appts',P=[],A=[],V=[],F=[],q='',filter='upcoming';
+async function load(){[P,A,V,F]=await Promise.all(STORES.map(all))}
+const pname=id=>(P.find(p=>p.id===id)||{name:'(محذوف)'}).name;
+async function go(t){tab=t;q='';document.querySelectorAll('nav button').forEach(b=>b.classList.toggle('on',b.dataset.t===t));await render()}
+function fabAction(){tab==='patients'?patientForm():apptForm()}
+async function render(){
+ await load();const m=document.getElementById('main');
+ document.getElementById('fab').style.display=tab==='more'?'none':'block';
+ if(tab==='appts'){title('المواعيد');m.innerHTML=apptsView()}
+ else if(tab==='patients'){title('المرضى');m.innerHTML=patientsView()}
+ else{title('المزيد');m.innerHTML=moreView()}
+}
+const title=t=>document.getElementById('title').textContent=t;
+// ---------- appointments ----------
+function apptsView(){
+ const t=today();
+ let l=A.filter(a=>filter==='today'?a.date===t:filter==='upcoming'?a.date>=t&&a.status==='booked':filter==='past'?a.date<t||a.status!=='booked':true);
+ l.sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+ if(filter==='past')l.reverse();
+ const chips=[['today','اليوم'],['upcoming','القادمة'],['past','السابقة'],['all','الكل']].map(([k,n])=>`<button class="btn s ${filter===k?'':'g'}" onclick="filter='${k}';render()">${n}</button>`).join(' ');
+ return `<div style="margin-bottom:10px">${chips}</div>`+(l.length?l.map(a=>`<div class="card" onclick="apptForm('${a.id}')">
+  <div class="row"><b>${esc(pname(a.patientId))}</b><span class="tag ${a.status}">${ST[a.status]}</span></div>
+  <div class="muted">${fmtD(a.date)} - ${esc(a.time)}</div>${a.reason?`<div>${esc(a.reason)}</div>`:''}</div>`).join(''):'<div class="empty">لا توجد مواعيد</div>');
+}
+function apptForm(id){
+ if(!P.length){alert('أضف مريضًا أولًا من تبويب المرضى');return}
+ const a=A.find(x=>x.id===id)||{id:uid(),patientId:P[0].id,date:today(),time:'10:00',reason:'',status:'booked'};
+ modal(`<h3>${id?'تعديل موعد':'موعد جديد'}</h3>
+ <label>المريض</label><select id="f_p">${P.map(p=>`<option value="${p.id}" ${p.id===a.patientId?'selected':''}>${esc(p.name)}</option>`).join('')}</select>
+ <label>التاريخ</label><input type="date" id="f_d" value="${a.date}">
+ <label>الوقت</label><input type="time" id="f_t" value="${a.time}">
+ <label>السبب</label><input id="f_r" value="${esc(a.reason)}">
+ <label>الحالة</label><select id="f_s">${Object.entries(ST).map(([k,v])=>`<option value="${k}" ${k===a.status?'selected':''}>${v}</option>`).join('')}</select>
+ <div class="row"><button class="btn" onclick="saveAppt('${a.id}')">حفظ</button>
+ ${id?`<button class="btn r" onclick="delItem('appts','${id}')">حذف</button>`:''}<button class="btn g" onclick="closeM()">إلغاء</button></div>`);
+}
+async function saveAppt(id){
+ const o={id,patientId:v('f_p'),date:v('f_d'),time:v('f_t'),reason:v('f_r').trim(),status:v('f_s')};
+ if(!o.date||!o.time){alert('اكتب التاريخ والوقت');return}
+ const clash=A.find(x=>x.id!==id&&x.date===o.date&&x.time===o.time&&x.status==='booked'&&o.status==='booked');
+ if(clash&&!confirm('يوجد موعد آخر في نفس الوقت مع '+pname(clash.patientId)+'. تحفظ؟'))return;
+ await put('appts',o);closeM();render();
+}
+// ---------- patients ----------
+function patientsView(){
+ const l=P.filter(p=>(p.name+(p.phone||'')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar'));
+ return `<input placeholder="بحث بالاسم أو الرقم" value="${esc(q)}" oninput="q=this.value;keepSearch()">`+
+ `<div id="plist">${plist(l)}</div>`;
+}
+const plist=l=>l.length?l.map(p=>`<div class="card" onclick="patientView('${p.id}')"><b>${esc(p.name)}</b><div class="muted">${esc(p.phone||'')}</div></div>`).join(''):'<div class="empty">لا يوجد مرضى</div>';
+function keepSearch(){document.getElementById('plist').innerHTML=plist(P.filter(p=>(p.name+(p.phone||'')).includes(q)).sort((a,b)=>a.name.localeCompare(b.name,'ar')))}
+function patientForm(id){
+ const p=P.find(x=>x.id===id)||{id:uid(),name:'',phone:'',age:'',allergies:'',notes:''};
+ modal(`<h3>${id?'تعديل بيانات المريض':'مريض جديد'}</h3>
+ <label>الاسم</label><input id="f_n" value="${esc(p.name)}">
+ <label>الموبايل</label><input id="f_ph" type="tel" value="${esc(p.phone)}">
+ <label>السن</label><input id="f_a" type="number" value="${esc(p.age)}">
+ <label>حساسية / أمراض مزمنة</label><input id="f_al" value="${esc(p.allergies)}">
+ <label>ملاحظات</label><textarea id="f_no" rows="3">${esc(p.notes)}</textarea>
+ <div class="row"><button class="btn" onclick="savePatient('${p.id}')">حفظ</button><button class="btn g" onclick="closeM()">إلغاء</button></div>`);
+}
+async function savePatient(id){
+ const o={id,name:v('f_n').trim(),phone:v('f_ph').trim(),age:v('f_a'),allergies:v('f_al').trim(),notes:v('f_no').trim()};
+ if(!o.name){alert('اكتب الاسم');return}
+ await put('patients',o);closeM();await render();if(document.getElementById('pv'))patientView(id);
+}
+function patientView(id){
+ const p=P.find(x=>x.id===id);if(!p)return;
+ const vs=V.filter(x=>x.patientId===id).sort((a,b)=>b.date.localeCompare(a.date));
+ const fs=F.filter(x=>x.patientId===id);
+ const due=vs.reduce((s,x)=>s+(+x.cost||0)-(+x.paid||0),0);
+ modal(`<div id="pv"></div><div class="row"><h3>${esc(p.name)}</h3><button class="btn s g" onclick="patientForm('${id}')">تعديل</button></div>
+ <div class="muted">${esc(p.phone||'')} ${p.age?' - '+esc(p.age)+' سنة':''}</div>
+ ${p.phone?`<p><a href="tel:${esc(p.phone)}">📞 اتصال</a> &nbsp; <a href="https://wa.me/${esc(p.phone.replace(/\D/g,'').replace(/^0/,'20'))}">واتساب</a></p>`:''}
+ ${p.allergies?`<div class="card" style="background:#fef3c7">⚠️ ${esc(p.allergies)}</div>`:''}
+ ${p.notes?`<p>${esc(p.notes)}</p>`:''}
+ ${due>0?`<div class="card" style="background:#fee2e2">المتبقي على المريض: <b>${due}</b> ج</div>`:''}
+ <div class="row"><h3>الزيارات</h3><button class="btn s" onclick="visitForm('${id}')">+ زيارة</button></div>
+ ${vs.length?vs.map(x=>`<div class="card" onclick="visitForm('${id}','${x.id}')"><div class="row"><b>${fmtD(x.date)}</b><span class="muted">${x.cost?esc(x.paid||0)+' / '+esc(x.cost)+' ج':''}</span></div>
+ ${x.tooth?`<div class="muted">السن: ${esc(x.tooth)}</div>`:''}<div>${esc(x.diagnosis)}</div><div class="muted">${esc(x.treatment)}</div>${x.notes?`<div class="muted">${esc(x.notes)}</div>`:''}</div>`).join(''):'<div class="muted">لا توجد زيارات</div>'}
+ <div class="row"><h3>الملفات والصور</h3><label class="btn s" style="margin:0">+ ملف<input type="file" multiple style="display:none" onchange="addFiles('${id}',this.files)"></label></div>
+ <div class="files">${fs.map(f=>f.type.startsWith('image/')?`<img class="thumb" src="${URL.createObjectURL(f.blob)}" onclick="openFile('${f.id}')">`:`<div class="thumb row" style="justify-content:center;font-size:12px;text-align:center" onclick="openFile('${f.id}')">📄 ${esc(f.name.slice(0,14))}</div>`).join('')||'<div class="muted">لا توجد ملفات</div>'}</div>
+ <div class="row" style="margin-top:16px"><button class="btn g" onclick="closeM()">إغلاق</button><button class="btn r s" onclick="delPatient('${id}')">حذف المريض</button></div>`);
+}
+async function delPatient(id){
+ if(!confirm('حذف المريض وكل زياراته وملفاته ومواعيده؟ لا يمكن التراجع.'))return;
+ for(const s of ['appts','visits','files'])for(const x of (await all(s)).filter(x=>x.patientId===id))await del(s,x.id);
+ await del('patients',id);closeM();render();
+}
+// ---------- visits ----------
+function visitForm(pid,id){
+ const x=V.find(y=>y.id===id)||{id:uid(),patientId:pid,date:today(),tooth:'',diagnosis:'',treatment:'',cost:'',paid:'',notes:''};
+ modal(`<h3>${id?'تعديل زيارة':'زيارة جديدة'} - ${esc(pname(pid))}</h3>
+ <label>التاريخ</label><input type="date" id="v_d" value="${x.date}">
+ <label>السن / المنطقة</label><input id="v_t" value="${esc(x.tooth)}">
+ <label>التشخيص</label><textarea id="v_di" rows="2">${esc(x.diagnosis)}</textarea>
+ <label>العلاج</label><textarea id="v_tr" rows="2">${esc(x.treatment)}</textarea>
+ <label>التكلفة (ج)</label><input id="v_c" type="number" value="${esc(x.cost)}">
+ <label>المدفوع (ج)</label><input id="v_p" type="number" value="${esc(x.paid)}">
+ <label>ملاحظات</label><textarea id="v_n" rows="2">${esc(x.notes)}</textarea>
+ <div class="row"><button class="btn" onclick="saveVisit('${x.id}','${pid}')">حفظ</button>
+ ${id?`<button class="btn r" onclick="delVisit('${id}','${pid}')">حذف</button>`:''}<button class="btn g" onclick="patientView('${pid}')">رجوع</button></div>`);
+}
+async function saveVisit(id,pid){
+ const o={id,patientId:pid,date:v('v_d'),tooth:v('v_t').trim(),diagnosis:v('v_di').trim(),treatment:v('v_tr').trim(),cost:v('v_c'),paid:v('v_p'),notes:v('v_n').trim()};
+ if(!o.date){alert('اكتب التاريخ');return}
+ await put('visits',o);await load();patientView(pid);render();
+}
+async function delVisit(id,pid){if(!confirm('حذف الزيارة؟'))return;await del('visits',id);await load();patientView(pid);render()}
+// ---------- files ----------
+async function addFiles(pid,list){
+ for(const f of list)await put('files',{id:uid(),patientId:pid,name:f.name,type:f.type||'application/octet-stream',blob:f,date:today()});
+ await load();patientView(pid);
+}
+function openFile(id){
+ const f=F.find(x=>x.id===id);const u=URL.createObjectURL(f.blob);
+ modal(`<h3>${esc(f.name)}</h3>${f.type.startsWith('image/')?`<img src="${u}" style="width:100%;border-radius:8px">`:''}
+ <p><a class="btn" href="${u}" download="${esc(f.name)}">فتح / تحميل</a></p>
+ <div class="row"><button class="btn g" onclick="patientView('${f.patientId}')">رجوع</button><button class="btn r" onclick="delFile('${id}','${f.patientId}')">حذف</button></div>`);
+}
+async function delFile(id,pid){if(!confirm('حذف الملف؟'))return;await del('files',id);await load();patientView(pid)}
+// ---------- backup ----------
+const b64=b=>new Promise(r=>{const fr=new FileReader();fr.onload=()=>r(fr.result);fr.readAsDataURL(b)});
+async function backup(){
+ await load();
+ const files=[];for(const f of F)files.push({...f,blob:await b64(f.blob)});
+ const data=JSON.stringify({v:1,patients:P,appts:A,visits:V,files});
+ const blob=new Blob([data],{type:'application/json'});
+ const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='clinic-backup-'+today()+'.json';a.click();
+}
+async function restore(file){
+ if(!file||!confirm('الاستعادة هتستبدل كل البيانات الحالية. متأكد؟'))return;
+ const d=JSON.parse(await file.text());
+ for(const s of STORES)for(const x of await all(s))await del(s,x.id);
+ for(const p of d.patients)await put('patients',p);
+ for(const p of d.appts)await put('appts',p);
+ for(const p of d.visits)await put('visits',p);
+ for(const f of d.files)await put('files',{...f,blob:await (await fetch(f.blob)).blob()});
+ alert('تمت الاستعادة');render();
+}
+function moreView(){
+ return `<div class="card"><b>نسخة احتياطية</b><p class="muted">البيانات محفوظة على هذا الموبايل فقط. خد نسخة بشكل دوري وابعتها لنفسك (واتساب أو درايف).</p>
+ <button class="btn" onclick="backup()">تحميل نسخة احتياطية</button></div>
+ <div class="card"><b>استعادة نسخة</b><p class="muted">اختار ملف النسخة الاحتياطية.</p><input type="file" accept=".json" onchange="restore(this.files[0])"></div>
+ <div class="card muted">إحصائيات: ${P.length} مريض - ${A.length} موعد - ${V.length} زيارة - ${F.length} ملف</div>`;
+}
+// ---------- helpers ----------
+const v=id=>document.getElementById(id).value;
+function modal(h){document.getElementById('modal').innerHTML=`<div class="modal"><div>${h}</div></div>`}
+function closeM(){document.getElementById('modal').innerHTML=''}
+openDB().then(render).catch(e=>{document.getElementById('main').innerHTML='<div class="card">تعذر فتح التخزين: '+esc(e)+'<br>افتح الملف في Chrome.</div>'});
+if('serviceWorker' in navigator&&location.protocol.startsWith('http'))navigator.serviceWorker.register('sw.js');
+if(navigator.storage&&navigator.storage.persist)navigator.storage.persist();
+</script></body></html>
