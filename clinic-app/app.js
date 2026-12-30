@@ -774,6 +774,9 @@ function viewMore() {
       '<button class="btn ghost" id="impBtn" style="flex:1">استعادة من نسخة</button>' +
     '</div>' +
     '<input type="file" id="impFile" accept="application/json,.json" class="hidden">' +
+    '<div style="height:10px"></div>' +
+    '<button class="btn soft wide" id="legacyBtn">استيراد من التطبيق القديم</button>' +
+    '<input type="file" id="legacyFile" accept="application/json,.json" class="hidden">' +
     '<h2 class="sec">بيانات العيادة</h2>' +
     '<div class="card">' +
       field('sDoctor', 'اسم الدكتور', s.doctor || CFG.doctorName) +
@@ -907,6 +910,12 @@ function bindView(r) {
     if (im) im.addEventListener('click', function () { main.querySelector('#impFile').click(); });
     var fi = main.querySelector('#impFile');
     if (fi) fi.addEventListener('change', function () { importBackup(fi.files[0]); });
+    var lb = main.querySelector('#legacyBtn');
+    var lf = main.querySelector('#legacyFile');
+    if (lb && lf) {
+      lb.addEventListener('click', function () { lf.click(); });
+      lf.addEventListener('change', function () { importLegacy(lf.files[0]); });
+    }
     var ss = main.querySelector('#saveSettings');
     if (ss) ss.addEventListener('click', function () {
       saveSettings({ doctor: val('sDoctor'), clinic: val('sClinic'), phone: val('sPhone'), address: val('sAddress'), hours: val('sHours'), fee: Number(val('sFee') || 0) });
@@ -1132,6 +1141,130 @@ function openExpenseForm() {
         closeSheet(); toast('المصروف اتسجل'); render();
       });
     });
+}
+
+/* ---------- استيراد من التطبيق القديم ---------- */
+function toEnglishDigits(str) {
+  return String(str == null ? '' : str)
+    .replace(/[\u0660-\u0669]/g, function (d) { return String(d.charCodeAt(0) - 0x0660); })
+    .replace(/[\u06F0-\u06F9]/g, function (d) { return String(d.charCodeAt(0) - 0x06F0); });
+}
+function numOf(v) {
+  if (typeof v === 'number') return isFinite(v) ? v : 0;
+  var t = toEnglishDigits(v).replace(/[^0-9.\-]/g, '');
+  var n = parseFloat(t);
+  return isFinite(n) ? n : 0;
+}
+function dateOf(v) {
+  var t = toEnglishDigits(v).trim();
+  var m = t.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+  if (m) return m[1] + '-' + pad(+m[2]) + '-' + pad(+m[3]);
+  m = t.match(/^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})$/);
+  if (m) {
+    var y = +m[3]; if (y < 100) y += 2000;
+    return y + '-' + pad(+m[2]) + '-' + pad(+m[1]);
+  }
+  return todayStr();
+}
+function timeOf(v) {
+  var t = toEnglishDigits(v || '').trim();
+  var m = t.match(/^(\d{1,2}):(\d{2})/);
+  if (m) return pad(+m[1]) + ':' + m[2];
+  return '17:00';
+}
+function legacyMap(raw) {
+  var src = raw || {};
+  var patients = src.patients || (src.data && src.data.patients) || [];
+  var appts = src.appts || (src.data && src.data.appts) || [];
+  var visits = src.visits || (src.data && src.data.visits) || [];
+  var files = src.files || (src.data && src.data.files) || [];
+  var out = { patients: [], appts: [], visits: [], payments: [], filesCount: files.length, skipped: 0 };
+
+  patients.forEach(function (p) {
+    if (!p || !p.name) { out.skipped++; return; }
+    out.patients.push({
+      id: 'old-p-' + (p.id || uid()), name: String(p.name).trim(),
+      phone: toEnglishDigits(p.phone || '').replace(/[^0-9+]/g, ''),
+      age: toEnglishDigits(p.age || ''), gender: '',
+      allergy: String(p.allergies || '').trim(),
+      notes: String(p.notes || '').trim(),
+      createdAt: Date.now()
+    });
+  });
+
+  appts.forEach(function (a) {
+    if (!a || !a.patientId) { out.skipped++; return; }
+    var st = a.status === 'done' ? 'attended' : (a.status === 'cancel' ? 'cancelled' : 'confirmed');
+    out.appts.push({
+      id: 'old-a-' + (a.id || uid()), patientId: 'old-p-' + a.patientId,
+      date: dateOf(a.date), time: timeOf(a.time),
+      service: String(a.reason || '').trim(), note: '', status: st
+    });
+  });
+
+  visits.forEach(function (v) {
+    if (!v || !v.patientId) { out.skipped++; return; }
+    var amount = numOf(v.cost);
+    var paid = numOf(v.paid);
+    var service = String(v.treatment || v.diagnosis || '').trim();
+    var notes = [v.diagnosis && v.treatment ? String(v.diagnosis).trim() : '', String(v.notes || '').trim()]
+      .filter(Boolean).join(' — ');
+    var vid = 'old-v-' + (v.id || uid());
+    out.visits.push({
+      id: vid, patientId: 'old-p-' + v.patientId, date: dateOf(v.date),
+      service: service, tooth: String(v.tooth || '').trim(), notes: notes,
+      amount: amount, createdAt: Date.now()
+    });
+    if (paid > 0) {
+      out.payments.push({
+        id: 'old-m-' + (v.id || uid()), patientId: 'old-p-' + v.patientId, visitId: vid,
+        date: dateOf(v.date), amount: paid, note: 'مدفوع من الزيارة القديمة'
+      });
+    }
+  });
+  return out;
+}
+function importLegacy(file) {
+  if (!file) return;
+  var fr = new FileReader();
+  fr.onload = function () {
+    var raw;
+    try { raw = JSON.parse(fr.result); } catch (e) { toast('الملف مش سليم', true); return; }
+    var m;
+    try { m = legacyMap(raw); } catch (e) { toast('مش عارف أقرا الملف ده', true); return; }
+    if (!m.patients.length && !m.visits.length && !m.appts.length) { toast('مفيش بيانات في الملف ده', true); return; }
+    var dueTotal = m.visits.reduce(function (s, v) { return s + (v.amount || 0); }, 0) -
+      m.payments.reduce(function (s, p) { return s + (p.amount || 0); }, 0);
+    openSheet(
+      '<h3>استيراد من التطبيق القديم<button class="close" data-close="1"><svg viewBox="0 0 24 24"><use href="#ic-x"></use></svg></button></h3>' +
+      '<div class="card" style="box-shadow:none;border:1px solid var(--line)">' +
+        '<div class="kv"><span class="k">المرضى</span><span class="v">' + num(m.patients.length) + '</span></div>' +
+        '<div class="kv"><span class="k">المواعيد</span><span class="v">' + num(m.appts.length) + '</span></div>' +
+        '<div class="kv"><span class="k">الزيارات</span><span class="v">' + num(m.visits.length) + '</span></div>' +
+        '<div class="kv"><span class="k">الدفعات</span><span class="v">' + num(m.payments.length) + '</span></div>' +
+        '<div class="kv"><span class="k">إجمالي المستحق</span><span class="v">' + money(Math.max(0, dueTotal)) + '</span></div>' +
+        (m.filesCount ? '<div class="kv"><span class="k">صور وملفات</span><span class="v muted">' + num(m.filesCount) + ' (مش بتنتقل)</span></div>' : '') +
+        (m.skipped ? '<div class="kv"><span class="k">سجلات مش مكتملة</span><span class="v muted">' + num(m.skipped) + '</span></div>' : '') +
+      '</div>' +
+      '<p class="small muted" style="margin:10px 2px 0">الاستيراد بيضيف السجلات دي للتطبيق الجديد. لو استوردت نفس الملف تاني مش هتتكرر.</p>' +
+      (m.filesCount ? '<div class="warn-box" style="margin-top:10px">الصور والملفات اللي كانت في التطبيق القديم مش بتتنقل تلقائيًا. لو محتاجها، ارفعها من تبويب الأشعة في ملف المريض.</div>' : '') +
+      '<div class="actions"><button class="btn ghost" data-close="1">إلغاء</button>' +
+      '<button class="btn" id="doLegacy">استورد</button></div>',
+      function (sheet) {
+        sheet.querySelector('#doLegacy').addEventListener('click', function () {
+          var n = 0;
+          m.patients.forEach(function (r) { put('patients', r); n++; });
+          m.appts.forEach(function (r) { put('appts', r); n++; });
+          m.visits.forEach(function (r) { put('visits', r); n++; });
+          m.payments.forEach(function (r) { put('payments', r); n++; });
+          closeSheet();
+          toast('تم استيراد ' + num(n) + ' سجل');
+          render();
+          scheduleSync(400);
+        });
+      });
+  };
+  fr.readAsText(file);
 }
 
 /* ---------- backup ---------- */
