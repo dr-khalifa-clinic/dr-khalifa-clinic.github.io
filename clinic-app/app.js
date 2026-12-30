@@ -1183,7 +1183,9 @@ function renderLock(msg, okMsg) {
   if (lockMode === 'entry') {
     b.innerHTML =
       '<div class="pin-dots" id="dots">' + [0, 1, 2, 3].map(function (i) { return '<i class="' + (i < pinBuf.length ? 'on' : '') + '"></i>'; }).join('') + '</div>' +
-      '<div class="pin-msg' + (okMsg ? ' ok' : '') + '" id="pinMsg">' + esc(okMsg || msg || '') + '</div>' +
+      '<div class="pin-msg' + (okMsg ? ' ok' : '') + '" id="pinMsg" style="color:' +
+        (okMsg ? '#0FA45C' : (/غلط|مش قادر|لازم|مش زي|لسه/.test(msg || '') ? '#DE3F35' : '#6B8095')) + '">' +
+        esc(okMsg || msg || '') + '</div>' +
       '<div class="keypad">' +
         [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (n) { return '<button data-k="' + n + '">' + n + '</button>'; }).join('') +
         '<button class="wide" data-k="back">⌫</button>' +
