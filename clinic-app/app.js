@@ -405,7 +405,7 @@ function viewCal() {
         '</div>' +
       '</div>' +
       '<div class="cal-grid">' +
-        AR_DAY_LETTERS.map(function (l) { return '<div class="cal-dow">' + l + '</div>'; }).join('') +
+        AR_DAYS_SHORT.map(function (l) { return '<div class="cal-dow">' + l + '</div>'; }).join('') +
         grid +
       '</div>' +
     '</div>' +
@@ -419,8 +419,7 @@ function viewCal() {
         '<span class="s">' + esc(a.service || 'كشف') + ' · ' + dayName(a.date) + ' ' + fmtDateShort(a.date) + '</span></span>' +
         '<span class="end"><span class="badge">' + fmtTime(a.time) + '</span></span></button>';
     }).join('') + '<div style="height:10px"></div>' : '') +
-    '<div style="height:74px"></div>' +
-    '<button class="fab" id="bookFab" aria-label="حجز موعد"><svg viewBox="0 0 24 24"><use href="#ic-plus"></use></svg></button>';
+    '<div style="height:20px"></div>';
 }
 function statusTag(s) {
   if (s === 'attended') return '<span class="tag ok">حضر</span>';
@@ -475,10 +474,10 @@ function viewPatients() {
   return '' +
     '<div class="search"><svg viewBox="0 0 24 24"><use href="#ic-people"></use></svg>' +
     '<input id="pq" placeholder="دور على مريض بالاسم أو الرقم" value="' + esc(ST.filter.q || '') + '"></div>' +
+    '<div class="btn-row" style="margin-bottom:10px"><button class="btn wide" id="addPatientBtn">+ مريض جديد</button></div>' +
     '<div class="small muted" style="margin:0 4px 8px">' + list.length + ' مريض</div>' +
     (list.length ? '<div class="list">' + rows + '</div>' : '<div class="empty"><b>مفيش مرضى</b>اضغط + عشان تضيف أول مريض</div>') +
-    '<div style="height:74px"></div>' +
-    '<button class="fab" id="addPatientFab" aria-label="مريض جديد"><svg viewBox="0 0 24 24"><use href="#ic-plus"></use></svg></button>';
+    '<div style="height:16px"></div>';
 }
 
 /* ---------- patient page ---------- */
@@ -843,7 +842,7 @@ function bindView(r) {
   if (r.name === 'patients') {
     var q = main.querySelector('#pq');
     if (q) q.addEventListener('input', function () { ST.filter.q = q.value; var pos = q.selectionStart; render(); var nq = document.getElementById('pq'); if (nq) { nq.focus(); nq.setSelectionRange(pos, pos); } });
-    var add = main.querySelector('#addPatientFab');
+    var add = main.querySelector('#addPatientBtn') || main.querySelector('#addPatientFab');
     if (add) add.addEventListener('click', function () { openPatientForm(null, function (p) { go('#/p/' + p.id); }); });
     main.querySelectorAll('[data-patient]').forEach(function (b) {
       b.addEventListener('click', function () { go('#/p/' + b.dataset.patient); });
