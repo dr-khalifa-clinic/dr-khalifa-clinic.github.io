@@ -1175,6 +1175,11 @@ function timeOf(v) {
   if (m) return pad(+m[1]) + ':' + m[2];
   return '17:00';
 }
+function looksLegacy(j) {
+  if (!j || typeof j !== 'object') return false;
+  var src = (j.data && typeof j.data === 'object') ? j.data : j;
+  return Array.isArray(src.patients) || Array.isArray(src.appts) || Array.isArray(src.visits) || Array.isArray(src.files);
+}
 function legacyMap(raw) {
   var src = raw || {};
   var patients = src.patients || (src.data && src.data.patients) || [];
@@ -1192,9 +1197,9 @@ function legacyMap(raw) {
   });
 
   patients.forEach(function (p) {
-    if (!p || !p.name) { out.skipped++; return; }
+    if (!p) { out.skipped++; return; }
     out.patients.push({
-      id: 'old-p-' + (p.id || uid()), name: String(p.name).trim(),
+      id: 'old-p-' + (p.id || uid()), name: String(p.name || '').trim() || 'بدون اسم',
       phone: toEnglishDigits(p.phone || '').replace(/[^0-9+]/g, ''),
       age: toEnglishDigits(p.age || ''), gender: '',
       allergy: String(p.allergies || '').trim(),
@@ -1205,11 +1210,15 @@ function legacyMap(raw) {
 
   appts.forEach(function (a) {
     if (!a || !a.patientId) { out.skipped++; return; }
-    var st = a.status === 'done' ? 'attended' : (a.status === 'cancel' ? 'cancelled' : 'confirmed');
+    var raw = String(a.status || '').trim().toLowerCase();
+    var st = (raw === 'done' || raw === 'attended') ? 'attended'
+      : (raw === 'cancel' || raw === 'cancelled' || raw === 'canceled') ? 'cancelled'
+      : 'confirmed';
+    var keep = (raw && st === 'confirmed' && raw !== 'booked' && raw !== 'confirmed') ? ('الحالة القديمة: ' + raw) : '';
     out.appts.push({
       id: 'old-a-' + (a.id || uid()), patientId: 'old-p-' + a.patientId,
       date: dateOf(a.date), time: timeOf(a.time),
-      service: String(a.reason || '').trim(), note: '', status: st
+      service: String(a.reason || '').trim(), note: keep, status: st
     });
   });
 
@@ -1326,9 +1335,15 @@ function importBackup(file) {
     var j;
     try { j = JSON.parse(fr.result); } catch (e) { toast('الملف مش سليم', true); return; }
     var d = j && j.data;
-    if (!d) { toast('الملف مش نسخة من التطبيق', true); return; }
+    if (!d) {
+      if (looksLegacy(j)) { importLegacy(file); return; }
+      toast('الملف مش نسخة من التطبيق', true); return;
+    }
     var counts = TYPES.map(function (t) { return (d[t] || []).length; }).reduce(function (a, b) { return a + b; }, 0);
-    if (!counts) { toast('النسخة فاضية', true); return; }
+    if (!counts) {
+      if (looksLegacy(j)) { importLegacy(file); return; }
+      toast('النسخة فاضية', true); return;
+    }
     confirmSheet('استعادة نسخة', 'هيتم دمج ' + counts + ' سجل من النسخة مع البيانات الحالية. السجلات الأحدث هي اللي هتفضل.', 'استعيد', function () {
       TYPES.forEach(function (t) {
         (d[t] || []).forEach(function (rec) {
