@@ -113,6 +113,7 @@ function parseYmd(s) { var p = String(s || '').split('-'); return new Date(+p[0]
 var AR_MONTHS = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 var AR_DAYS = ['الأحد', 'الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت'];
 var AR_DAYS_SHORT = ['أحد', 'اثن', 'ثلا', 'أرب', 'خمي', 'جمع', 'سبت'];
+var AR_DAY_LETTERS = ['ح', 'ن', 'ث', 'ر', 'خ', 'ج', 'س'];
 function fmtDate(s) {
   if (!s) return '';
   var d = parseYmd(s);
@@ -404,7 +405,7 @@ function viewCal() {
         '</div>' +
       '</div>' +
       '<div class="cal-grid">' +
-        AR_DAYS.map(function (d) { return '<div class="cal-dow">' + d.replace(/^ال/, '').slice(0, 1) + '</div>'; }).join('') +
+        AR_DAY_LETTERS.map(function (l) { return '<div class="cal-dow">' + l + '</div>'; }).join('') +
         grid +
       '</div>' +
     '</div>' +
@@ -418,6 +419,7 @@ function viewCal() {
         '<span class="s">' + esc(a.service || 'كشف') + ' · ' + dayName(a.date) + ' ' + fmtDateShort(a.date) + '</span></span>' +
         '<span class="end"><span class="badge">' + fmtTime(a.time) + '</span></span></button>';
     }).join('') + '<div style="height:10px"></div>' : '') +
+    '<div style="height:74px"></div>' +
     '<button class="fab" id="bookFab" aria-label="حجز موعد"><svg viewBox="0 0 24 24"><use href="#ic-plus"></use></svg></button>';
 }
 function statusTag(s) {
@@ -475,6 +477,7 @@ function viewPatients() {
     '<input id="pq" placeholder="دور على مريض بالاسم أو الرقم" value="' + esc(ST.filter.q || '') + '"></div>' +
     '<div class="small muted" style="margin:0 4px 8px">' + list.length + ' مريض</div>' +
     (list.length ? '<div class="list">' + rows + '</div>' : '<div class="empty"><b>مفيش مرضى</b>اضغط + عشان تضيف أول مريض</div>') +
+    '<div style="height:74px"></div>' +
     '<button class="fab" id="addPatientFab" aria-label="مريض جديد"><svg viewBox="0 0 24 24"><use href="#ic-plus"></use></svg></button>';
 }
 
@@ -556,7 +559,7 @@ function viewPatient(id, tab) {
     '<a target="_blank" href="' + waLink(p.phone, '') + '"><svg viewBox="0 0 24 24"><use href="#ic-wa"></use></svg>واتساب</a>' +
     '<button id="pBook"><svg viewBox="0 0 24 24"><use href="#ic-cal"></use></svg>حجز</button>' +
     '</div></div>' +
-    '<div class="chips" style="margin-bottom:12px">' + tabs.map(function (t) {
+    '<div class="chips wrap" style="margin-bottom:12px">' + tabs.map(function (t) {
       return '<a class="chip ' + (t[0] === tab ? 'on' : '') + '" style="text-decoration:none" href="#/p/' + id + '/' + t[0] + '">' + t[1] + '</a>';
     }).join('') + '</div>' + body +
     '<div style="height:14px"></div>' +
@@ -748,7 +751,7 @@ function viewMoney() {
     (tx.length ? '<div class="list">' + tx.map(function (x) {
       return '<div class="row"><span class="avatar ' + (x.t === 'in' ? 'g' : 'p') + '">' + (x.t === 'in' ? '↓' : '↑') + '</span>' +
         '<span class="grow"><span class="t">' + esc(x.title) + '</span><span class="s">' + fmtDate(x.d) + ' · ' + esc(x.sub) + '</span></span>' +
-        '<span class="end"><b class="' + (x.t === 'in' ? 'pos' : 'neg') + '">' + (x.t === 'in' ? '+' : '−') + money(x.amount) + '</b></span></div>';
+        '<span class="end"><b class="' + (x.t === 'in' ? 'pos' : 'neg') + '">' + money(x.amount) + '</b></span></div>';
     }).join('') + '</div>' : '<div class="empty"><b>مفيش حركة</b>سجل تحصيل أو مصروف</div>');
 }
 
