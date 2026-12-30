@@ -12,6 +12,7 @@ var ST = {
   cursor: 0,
   device: '',
   pin: '',
+  pinSalt: '',
   pinHash: '',
   lastSync: 0,
   online: navigator.onLine !== false,
@@ -83,7 +84,7 @@ function save() {
   _saveT = setTimeout(function () {
     kvSet('state', {
       data: ST.data, pending: ST.pending, cursor: ST.cursor,
-      device: ST.device, lastSync: ST.lastSync, pin: ST.pin, pinHash: ST.pinHash
+      device: ST.device, lastSync: ST.lastSync, pinSalt: ST.pinSalt, pinHash: ST.pinHash
     });
   }, 250);
 }
@@ -220,7 +221,7 @@ function applyRows(rows) {
 async function api(body) {
   var url = CFG.api || '';
   if (!/^https?:\/\//.test(url)) throw new Error('الخادم غير مضبوط');
-  var payload = Object.assign({ pin: ST.pin, dev: ST.device, v: VERSION }, body);
+  var payload = Object.assign({ tk: CFG.token || '', pin: ST.pin, dev: ST.device, v: VERSION }, body);
   var res = await fetch(url, {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -265,6 +266,8 @@ async function sync() {
     setOnline(true);
   } catch (e) {
     if (e.code === 'pin') { lockNow('الرقم السري اتغير'); }
+    else if (e.code === 'locked') { ST.error = 'محاولات كتير غلط — التزامن واقف مؤقتًا'; setOnline(false); }
+    else if (e.code === 'forbidden') { ST.error = 'التطبيق مش متزامن مع الخادم (توكن غلط)'; setOnline(false); }
     else { ST.error = e.message || 'فشل الاتصال'; setOnline(false); }
   } finally {
     ST.syncing = false;
@@ -1178,7 +1181,15 @@ function legacyMap(raw) {
   var appts = src.appts || (src.data && src.data.appts) || [];
   var visits = src.visits || (src.data && src.data.visits) || [];
   var files = src.files || (src.data && src.data.files) || [];
-  var out = { patients: [], appts: [], visits: [], payments: [], filesCount: files.length, skipped: 0 };
+  var out = { patients: [], appts: [], visits: [], payments: [], files: [], filesCount: files.length, otherFiles: 0, skipped: 0 };
+  (files || []).forEach(function (f) {
+    if (!f || !f.patientId) { out.skipped++; return; }
+    if (/^image\//.test(String(f.type || '')) && typeof f.blob === 'string' && f.blob.indexOf('data:') === 0) {
+      out.files.push({ id: 'old-x-' + (f.id || uid()), patientId: 'old-p-' + f.patientId, name: f.name || 'أشعة', date: dateOf(f.date), data: f.blob });
+    } else {
+      out.otherFiles++;
+    }
+  });
 
   patients.forEach(function (p) {
     if (!p || !p.name) { out.skipped++; return; }
@@ -1243,15 +1254,17 @@ function importLegacy(file) {
         '<div class="kv"><span class="k">الزيارات</span><span class="v">' + num(m.visits.length) + '</span></div>' +
         '<div class="kv"><span class="k">الدفعات</span><span class="v">' + num(m.payments.length) + '</span></div>' +
         '<div class="kv"><span class="k">إجمالي المستحق</span><span class="v">' + money(Math.max(0, dueTotal)) + '</span></div>' +
-        (m.filesCount ? '<div class="kv"><span class="k">صور وملفات</span><span class="v muted">' + num(m.filesCount) + ' (مش بتنتقل)</span></div>' : '') +
+        (m.files.length ? '<div class="kv"><span class="k">صور أشعة</span><span class="v">' + num(m.files.length) + ' (هتتنقل)</span></div>' : '') +
+        (m.otherFiles ? '<div class="kv"><span class="k">ملفات تانية</span><span class="v muted">' + num(m.otherFiles) + ' (مش بتنتقل)</span></div>' : '') +
         (m.skipped ? '<div class="kv"><span class="k">سجلات مش مكتملة</span><span class="v muted">' + num(m.skipped) + '</span></div>' : '') +
       '</div>' +
       '<p class="small muted" style="margin:10px 2px 0">الاستيراد بيضيف السجلات دي للتطبيق الجديد. لو استوردت نفس الملف تاني مش هتتكرر.</p>' +
-      (m.filesCount ? '<div class="warn-box" style="margin-top:10px">الصور والملفات اللي كانت في التطبيق القديم مش بتتنقل تلقائيًا. لو محتاجها، ارفعها من تبويب الأشعة في ملف المريض.</div>' : '') +
+      (m.otherFiles ? '<div class="warn-box" style="margin-top:10px">في ' + num(m.otherFiles) + ' ملف مش صورة (زي PDF) مش بيتنقل. الصور بتتنقل.</div>' : '') +
+      (m.files.length ? '<p class="small muted" style="margin:8px 2px 0">الصور هتترفع على درايف بتاعك واحد واحد، ممكن تاخد شوية وقت.</p>' : '') +
       '<div class="actions"><button class="btn ghost" data-close="1">إلغاء</button>' +
       '<button class="btn" id="doLegacy">استورد</button></div>',
       function (sheet) {
-        sheet.querySelector('#doLegacy').addEventListener('click', function () {
+        sheet.querySelector('#doLegacy').addEventListener('click', async function () {
           var n = 0;
           m.patients.forEach(function (r) { put('patients', r); n++; });
           m.appts.forEach(function (r) { put('appts', r); n++; });
@@ -1261,10 +1274,38 @@ function importLegacy(file) {
           toast('تم استيراد ' + num(n) + ' سجل');
           render();
           scheduleSync(400);
+          if (m.files.length) await importLegacyImages(m.files);
         });
       });
   };
   fr.readAsText(file);
+}
+
+async function importLegacyImages(list) {
+  var ok = 0, failed = 0;
+  for (var i = 0; i < list.length; i++) {
+    var f = list[i];
+    toast('بيرفع الصور… ' + (i + 1) + ' من ' + list.length);
+    try {
+      var res = await fetch(f.data);
+      var blob = await res.blob();
+      var file = new File([blob], f.name || 'xray.jpg', { type: blob.type || 'image/jpeg' });
+      var img = await compressImage(file, 1500);
+      var up = await api({ action: 'upload', data: img.data, mime: 'image/jpeg', name: 'xray-' + Date.now() + '.jpg' });
+      if (!up || !up.fileId) throw new Error('upload');
+      await blobSet(up.fileId, 'data:image/jpeg;base64,' + img.data);
+      put('xrays', {
+        id: f.id, patientId: f.patientId, driveId: up.fileId, date: f.date,
+        title: String(f.name || '').slice(0, 60), createdAt: Date.now(), w: img.w, h: img.h
+      });
+      ok++;
+    } catch (e) {
+      failed++;
+    }
+  }
+  render();
+  scheduleSync(400);
+  toast(failed ? ('اتنقل ' + ok + ' صورة، و' + failed + ' فشلت — جرب تاني') : ('اتنقلت ' + ok + ' صورة أشعة'), failed > 0);
 }
 
 /* ---------- backup ---------- */
@@ -1381,8 +1422,15 @@ async function submitPin() {
     }
     await unlock(pin);
   } catch (e) {
-    if (e.code === 'pin') { ST.pin = ''; pinBuf = ''; renderLock('الرقم السري غلط'); return; }
-    var h = await sha256(pin);
+    if (e.code === 'locked') { ST.pin = ''; pinBuf = ''; renderLock('محاولات كتير غلط — استنى ' + Math.ceil((e.retryAfter || 900000) / 60000) + ' دقيقة'); return; }
+    if (e.code === 'pin') {
+      ST.pin = ''; pinBuf = '';
+      renderLock(typeof e.attemptsLeft === 'number' && e.attemptsLeft > 0
+        ? ('الرقم السري غلط — باقي ' + e.attemptsLeft + ' محاولات')
+        : 'الرقم السري غلط');
+      return;
+    }
+    var h = await sha256((ST.pinSalt || '') + ':' + pin);
     if (ST.pinHash && h === ST.pinHash) { await unlock(pin); return; }
     ST.pin = ''; pinBuf = '';
     renderLock('مش قادر أتأكد من الرقم — النت واقف');
@@ -1401,9 +1449,15 @@ async function savePin(pin, oldPin, isChange) {
     else renderLock('مش قادر أحفظ الرقم: ' + (e.message || ''));
   }
 }
+function localSalt() {
+  var a = new Uint8Array(16);
+  crypto.getRandomValues(a);
+  return Array.from(a).map(function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+}
 async function unlock(pin) {
   ST.pin = pin;
-  ST.pinHash = await sha256(pin);
+  if (!ST.pinSalt) ST.pinSalt = localSalt();
+  ST.pinHash = await sha256(ST.pinSalt + ':' + pin);
   save();
   document.getElementById('lock').classList.add('hidden');
   document.getElementById('app').classList.remove('hidden');
@@ -1412,7 +1466,7 @@ async function unlock(pin) {
   sync();
 }
 function lockNow(msg, wipe) {
-  if (wipe) { ST.pin = ''; ST.pinHash = ''; save(); }
+  if (wipe) { ST.pin = ''; ST.pinHash = ''; ST.pinSalt = ''; save(); }
   showLock('entry', msg || '');
 }
 function openChangePin() {
@@ -1431,7 +1485,7 @@ async function boot() {
     ST.pending = saved.pending || [];
     ST.cursor = saved.cursor || 0;
     ST.device = saved.device || '';
-    ST.pin = saved.pin || '';
+    ST.pinSalt = saved.pinSalt || '';
     ST.pinHash = saved.pinHash || '';
     ST.lastSync = saved.lastSync || 0;
   }
@@ -1442,11 +1496,11 @@ async function boot() {
   if (sub) sub.textContent = s.doctor || CFG.doctorName;
   setOnline(navigator.onLine !== false);
 
-  if (ST.pin) { await unlock(ST.pin); return; }
   showLock('entry', 'اكتب الرقم السري');
   try {
     var j = await api({ action: 'status' });
     if (j && j.hasPin === false) showLock('create', 'أول مرة: اختار رقم سري للتطبيق');
+    else if (j && j.locked) renderLock('محاولات كتير غلط — استنى ' + Math.ceil((j.retryAfter || 0) / 60000) + ' دقيقة');
   } catch (e) { /* offline: keep entry screen */ }
 }
 
