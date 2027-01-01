@@ -609,7 +609,7 @@ function openXrayUpload(pid) {
     '<div class="info-box" style="margin-bottom:12px">' + esc(patientName(pid)) + '</div>' +
     '<div class="field"><label>نوع الأشعة / وصف</label><input id="xrTitle" type="text" placeholder="مثال: بانوراما"></div>' +
     field('xrDate', 'التاريخ', todayStr(), 'date') +
-    '<div class="field"><label>الصورة</label><input id="xrFile" type="file" accept="image/*" capture="environment"></div>' +
+    '<div class="field"><label>الصورة</label><input id="xrFile" type="file" accept="image/*"></div>' +
     '<div id="xrPrev" class="small muted"></div>' +
     '<div class="actions"><button class="btn ghost" data-close="1">إلغاء</button><button class="btn" id="xrSave">حفظ الصورة</button></div>',
     function (s) {
