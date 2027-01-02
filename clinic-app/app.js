@@ -330,6 +330,7 @@ function parseRoute() {
   var parts = h.split('/').filter(Boolean);
   if (!parts.length) return { name: 'cal' };
   if (parts[0] === 'p' && parts[1]) return { name: 'patient', id: parts[1], tab: parts[2] || 'info' };
+  if (parts[0] === 'send') return { name: 'send', arg: parts[1] };
   if (['cal', 'patients', 'money', 'more', 'appts'].indexOf(parts[0]) >= 0) return { name: parts[0], arg: parts[1] };
   return { name: 'cal' };
 }
@@ -337,7 +338,7 @@ function render() {
   var r = parseRoute();
   ST.route = r;
   var main = document.getElementById('main');
-  var tab = r.name === 'patient' ? 'patients' : (r.name === 'appts' ? 'cal' : r.name);
+  var tab = r.name === 'patient' ? 'patients' : (r.name === 'appts' ? 'cal' : (r.name === 'send' ? 'more' : r.name));
   document.querySelectorAll('.tab').forEach(function (b) {
     b.classList.toggle('active', b.dataset.tab === tab);
   });
@@ -346,6 +347,7 @@ function render() {
   else if (r.name === 'patient') main.innerHTML = viewPatient(r.id, r.tab);
   else if (r.name === 'money') main.innerHTML = viewMoney();
   else if (r.name === 'more') main.innerHTML = viewMore();
+  else if (r.name === 'send') main.innerHTML = viewSend();
   bindView(r);
   paintSync();
   window.scrollTo(0, 0);
@@ -762,6 +764,11 @@ function viewMore() {
   var s = settings();
   var pend = ST.pending.length;
   return '' +
+    '<h2 class="sec">رسالة للمرضى</h2>' +
+    '<div class="card"><div style="display:flex;align-items:center;justify-content:space-between;gap:10px">' +
+      '<div><div style="font-weight:800">ابعت رسالة واتساب</div><div class="small muted">لكل المرضى، واحد واحد — مع صورة لو عايز</div></div>' +
+      '<a class="btn sm" style="text-decoration:none" href="#/send">افتح</a>' +
+    '</div></div>' +
     '<div class="card">' +
       '<div style="display:flex;align-items:center;justify-content:space-between;gap:8px">' +
         '<div><div style="font-weight:800">المزامنة</div>' +
@@ -945,6 +952,8 @@ function bindView(r) {
     var lk = main.querySelector('#lockBtn');
     if (lk) lk.addEventListener('click', function () { lockNow(); });
   }
+
+  if (r.name === 'send') bindSend(main);
 }
 function readServices() {
   var box = document.getElementById('servBox');
@@ -1361,6 +1370,262 @@ function importBackup(file) {
   fr.readAsText(file);
 }
 
+/* ---------- رسالة للمرضى (واتساب) ---------- */
+var BC = { text: '', sent: {}, markText: '', img: null, imgName: '', prev: '', prevBlob: null, filter: 'all', ready: false };
+
+function bcDigits(phone) {
+  var d = String(phone || '').replace(/[^0-9]/g, '');
+  if (!d) return '';
+  if (d.indexOf('00') === 0) d = d.slice(2);
+  if (d.charAt(0) === '0') d = '20' + d.slice(1);
+  if (d.length < 11 || d.length > 15) return '';
+  return d;
+}
+function bcWa(num, text) { return 'https://wa.me/' + num + '?text=' + encodeURIComponent(text || ''); }
+function bcStore() {
+  try {
+    localStorage.setItem('clinicapp.send.v1', JSON.stringify({ text: BC.text, sent: BC.sent, markText: BC.markText }));
+  } catch (e) { }
+}
+function bcRestore() {
+  try {
+    var j = JSON.parse(localStorage.getItem('clinicapp.send.v1') || '{}');
+    if (j && typeof j === 'object') {
+      BC.text = j.text || '';
+      BC.sent = (j.sent && typeof j.sent === 'object') ? j.sent : {};
+      BC.markText = j.markText || '';
+    }
+  } catch (e) { }
+  blobGet('send-img').then(function (v) {
+    if (v && v.blob) { BC.img = v.blob; BC.imgName = v.name || 'image.jpg'; }
+    BC.ready = true;
+    if (ST.route && ST.route.name === 'send') bcRepaint();
+  }).catch(function () { BC.ready = true; });
+}
+function bcFile() {
+  if (!BC.img) return null;
+  try { return new File([BC.img], BC.imgName || 'image.jpg', { type: BC.img.type || 'image/jpeg' }); }
+  catch (e) { return BC.img; }
+}
+function bcImgUrl() {
+  if (!BC.img) return '';
+  if (BC.prev && BC.prevBlob === BC.img) return BC.prev;
+  if (BC.prev) { try { URL.revokeObjectURL(BC.prev); } catch (e) { } }
+  try { BC.prev = URL.createObjectURL(BC.img); } catch (e) { BC.prev = ''; }
+  BC.prevBlob = BC.img;
+  return BC.prev;
+}
+function bcRepaint() {
+  if (!ST.route || ST.route.name !== 'send') return;
+  var y = window.scrollY || 0;
+  render();
+  window.scrollTo(0, y);
+}
+function bcMark(pid, on) {
+  if (on) {
+    if (!Object.keys(BC.sent).length) BC.markText = BC.text || '';
+    BC.sent[pid] = Date.now();
+  } else {
+    delete BC.sent[pid];
+    if (!Object.keys(BC.sent).length) BC.markText = '';
+  }
+  bcStore();
+}
+function bcCounts() {
+  var ok = 0, sent = 0;
+  all('patients').forEach(function (p) {
+    if (bcDigits(p.phone)) { ok++; if (BC.sent[p.id]) sent++; }
+  });
+  return { ok: ok, sent: sent };
+}
+function bcDownloadImg() {
+  if (!BC.img) { toast('مفيش صورة', true); return; }
+  var url = bcImgUrl();
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = BC.imgName || ('clinic-msg-' + Date.now() + '.jpg');
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast('الصورة اتنزلت في «التنزيلات» — ارفعها من المعرض');
+}
+function bcCopy() {
+  var t = (BC.text || '').trim();
+  if (!t) { toast('مفيش نص تنسخه', true); return; }
+  var ok = function () { toast('النص اتنسخ'); };
+  var bad = function () {
+    var ta = document.createElement('textarea');
+    ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+    document.body.appendChild(ta); ta.select();
+    try { document.execCommand('copy'); ok(); }
+    catch (e) { toast('مش قادر أنسخ — علّم على النص وانسخه بإيدك', true); }
+    ta.remove();
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(ok).catch(bad);
+  else bad();
+}
+function bcOpenWa(num, text) {
+  var a = document.createElement('a');
+  a.href = bcWa(num, text);
+  a.target = '_blank';
+  a.rel = 'noopener';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+}
+function bcShare(pid) {
+  var p = get('patients', pid);
+  if (!p) return;
+  var num = bcDigits(p.phone);
+  if (!num) { toast('رقم المريض مش واضح — عدله من صفحته', true); return; }
+  var text = (BC.text || '').trim();
+  if (!text && !BC.img) { toast('اكتب الرسالة الأول', true); return; }
+  var file = bcFile();
+  var canFile = false;
+  if (file && navigator.share && navigator.canShare) {
+    try { canFile = !!navigator.canShare({ files: [file] }); } catch (e) { canFile = false; }
+  }
+  if (!canFile) {
+    if (file) bcDownloadImg();
+    bcOpenWa(num, text);
+    bcMark(pid, true);
+    bcRepaint();
+    if (file) toast('نزّلنا الصورة — ارفعها من المعرض جوه المحادثة');
+    return;
+  }
+  var data = { files: [file], text: text };
+  try { if (!navigator.canShare(data)) data = { files: [file] }; } catch (e) { data = { files: [file] }; }
+  navigator.share(data).then(function () {
+    bcMark(pid, true);
+    bcRepaint();
+  }).catch(function (e) {
+    if (e && e.name === 'AbortError') return;
+    bcDownloadImg();
+    bcOpenWa(num, text);
+    bcMark(pid, true);
+    bcRepaint();
+  });
+}
+function viewSend() {
+  var pts = all('patients').sort(function (a, b) { return (a.name || '') < (b.name || '') ? -1 : 1; });
+  var c = bcCounts();
+  var hasImg = !!BC.img;
+  var text = BC.text || '';
+  var staleMarks = Object.keys(BC.sent).length && BC.markText !== text;
+  var rows = pts.filter(function (p) {
+    if (BC.filter === 'left') return bcDigits(p.phone) && !BC.sent[p.id];
+    if (BC.filter === 'done') return bcDigits(p.phone) && !!BC.sent[p.id];
+    return true;
+  }).map(function (p) {
+    var num = bcDigits(p.phone);
+    var sent = !!BC.sent[p.id];
+    var act;
+    if (!p.phone) act = '<span class="tag cancel">مفيش رقم</span>';
+    else if (!num) act = '<span class="tag cancel">الرقم مش واضح</span>';
+    else if (hasImg) {
+      act = '<button class="btn sm ok" data-bc-share="' + p.id + '">صورة + واتساب</button>';
+    } else {
+      act = '<a class="btn sm ok" style="text-decoration:none" href="' + bcWa(num, text) + '" target="_blank" rel="noopener" data-bc-text="' + p.id + '" data-bc-num="' + num + '">واتساب</a>';
+    }
+    return '<div class="bc-row' + (sent ? ' bc-sent' : '') + '" data-bc-row="' + p.id + '">' +
+      '<span class="avatar' + (sent ? ' g' : '') + '">' + esc((p.name || '؟').trim().charAt(0)) + '</span>' +
+      '<span class="grow"><span class="t">' + esc(p.name) + '</span>' +
+      '<span class="s">' + (num ? '<span dir="ltr">+' + num + '</span>' : (p.phone ? esc(p.phone) : 'مفيش رقم')) + '</span></span>' +
+      '<span class="end"><span class="bc-line">' +
+        (!num ? '' : (sent ? '<button class="tag ok" data-bc-undo="' + p.id + '">✓ اتبعت</button>' : '<span class="tag done">لسه</span>')) +
+        (num && hasImg ? '<a class="bc-mini" href="' + bcWa(num, text) + '" target="_blank" rel="noopener" data-bc-text="' + p.id + '" data-bc-num="' + num + '">نص بس</a>' : '') +
+      '</span>' + act + '</span></div>';
+  }).join('');
+
+  return '' +
+    '<a class="back-link" href="#/more"><svg viewBox="0 0 24 24" style="transform:rotate(180deg)"><use href="#ic-back"></use></svg>المزيد</a>' +
+    '<h2 class="sec" style="margin-top:0">رسالة للمرضى</h2>' +
+    '<div class="info-box" style="margin-bottom:10px">بتتبعت لواحد واحد: كل مريض ليه زرار بيفتح واتساب برقمه والرسالة مكتوبة جوه، وانت بتدوس إرسال في واتساب. مجاني ومش محتاج أي حاجة زيادة.</div>' +
+    '<div class="card">' +
+      '<div class="field"><label for="bcText">نص الرسالة</label><textarea id="bcText" placeholder="اكتب الرسالة اللي عايز تبعتها للمرضى">' + esc(text) + '</textarea></div>' +
+      '<div class="btn-row">' +
+        '<button class="btn soft" id="bcImgBtn">' + (hasImg ? 'تغيير الصورة' : '+ صورة') + '</button>' +
+        '<button class="btn ghost" id="bcCopy">انسخ النص</button>' +
+        '<button class="btn ghost" id="bcNew">رسالة جديدة</button>' +
+      '</div>' +
+      '<input type="file" id="bcFile" accept="image/*" class="hidden">' +
+      (hasImg ? '<div class="bc-prev"><img src="' + bcImgUrl() + '" alt="صورة الرسالة"><div class="grow"><span class="nm">' + esc(BC.imgName || 'صورة') + '</span><span class="small muted">هتتبعت مع الرسالة</span></div></div>' +
+        '<div class="btn-row" style="margin-top:8px"><button class="btn ghost sm" id="bcImgSave">نزّل الصورة</button><button class="btn ghost sm" id="bcImgDel">شيل الصورة</button></div>' : '') +
+    '</div>' +
+    (hasImg
+      ? '<div class="warn-box" style="margin-top:10px"><b>الصورة:</b> اللينك بياخد نص بس، فالصورة بتتبعت من قائمة «مشاركة» في الأندرويد. زرار «صورة + واتساب» بيفتح المشاركة ← اختار واتساب ← اختار المريض بنفسك من قائمة واتساب (الاسم والرقم مكتوبين في صفه). النص بيروح تعليق على الصورة لو جهازك بيدعمها، ولو مش ظهر الصقه من «انسخ النص».</div>'
+      : '<div class="info-box" style="margin-top:10px">من غير صورة: الزرار بيفتح محادثة المريض على واتساب والرسالة مكتوبة جوه — انت بتدوس إرسال بس.</div>') +
+    (staleMarks ? '<div class="warn-box" style="margin-top:10px">العلامات ✓ اللي تحت متسجلة على نص مختلف عن اللي مكتوب دلوقتي. لو دي رسالة جديدة دوس «رسالة جديدة» وتبدأ من الأول.</div>' : '') +
+    '<h2 class="sec">المرضى<span class="link">اتبعت لـ ' + c.sent + ' من ' + c.ok + '</span></h2>' +
+    '<div class="chips" style="margin-bottom:8px">' +
+      [['all', 'الكل'], ['left', 'لسه'], ['done', 'اتبعت']].map(function (k) {
+        return '<button class="chip ' + (BC.filter === k[0] ? 'on' : '') + '" data-bc-filter="' + k[0] + '">' + k[1] + '</button>';
+      }).join('') + '</div>' +
+    '<div class="small muted" style="margin:0 4px 8px">العلامة ✓ بتتحط أول ما تفتح واتساب — دوس عليها تشيلها لو مش بعت.</div>' +
+    (rows ? '<div class="list">' + rows + '</div>'
+      : '<div class="empty"><b>مفيش حد هنا</b>' + (pts.length ? 'غيّر الفلتر فوق' : 'ضيف مرضى الأول من «المرضى»') + '</div>') +
+    '<div style="height:16px"></div>';
+}
+function bindSend(main) {
+  var ta = main.querySelector('#bcText');
+  if (ta) ta.addEventListener('input', function () {
+    BC.text = ta.value;
+    bcStore();
+    main.querySelectorAll('[data-bc-text]').forEach(function (a) {
+      a.setAttribute('href', bcWa(a.dataset.bcNum || '', ta.value));
+    });
+  });
+  var ib = main.querySelector('#bcImgBtn');
+  var fi = main.querySelector('#bcFile');
+  if (ib && fi) {
+    ib.addEventListener('click', function () { fi.click(); });
+    fi.addEventListener('change', function () {
+      var f = fi.files && fi.files[0];
+      if (!f) return;
+      if (!/^image\//.test(f.type || '')) { toast('اختار صورة بس', true); return; }
+      BC.img = f;
+      BC.imgName = f.name || 'image.jpg';
+      blobSet('send-img', { blob: f, name: BC.imgName });
+      bcRepaint();
+    });
+  }
+  var del = main.querySelector('#bcImgDel');
+  if (del) del.addEventListener('click', function () {
+    BC.img = null; BC.imgName = '';
+    blobSet('send-img', null);
+    bcRepaint();
+  });
+  var sv = main.querySelector('#bcImgSave');
+  if (sv) sv.addEventListener('click', bcDownloadImg);
+  var cp = main.querySelector('#bcCopy');
+  if (cp) cp.addEventListener('click', bcCopy);
+  var nw = main.querySelector('#bcNew');
+  if (nw) nw.addEventListener('click', function () {
+    confirmSheet('رسالة جديدة', 'هتتشال علامات الإرسال والرسالة والصورة، وتبدأ رسالة جديدة من الأول.', 'ابدأ من جديد', function () {
+      BC.text = ''; BC.sent = {}; BC.markText = ''; BC.img = null; BC.imgName = '';
+      blobSet('send-img', null);
+      bcStore();
+      toast('تمام — ابدأ الرسالة الجديدة');
+      bcRepaint();
+    });
+  });
+  main.querySelectorAll('[data-bc-filter]').forEach(function (b) {
+    b.addEventListener('click', function () { BC.filter = b.dataset.bcFilter; bcRepaint(); });
+  });
+  main.querySelectorAll('[data-bc-text]').forEach(function (a) {
+    a.addEventListener('click', function () {
+      if (!(BC.text || '').trim() && !BC.img) { toast('اكتب الرسالة الأول', true); return; }
+      setTimeout(function () { bcMark(a.dataset.bcText, true); bcRepaint(); }, 500);
+    });
+  });
+  main.querySelectorAll('[data-bc-share]').forEach(function (b) {
+    b.addEventListener('click', function () { bcShare(b.dataset.bcShare); });
+  });
+  main.querySelectorAll('[data-bc-undo]').forEach(function (b) {
+    b.addEventListener('click', function () { bcMark(b.dataset.bcUndo, false); bcRepaint(); });
+  });
+}
+
 /* ---------- lock / PIN ---------- */
 var lockMode = 'entry', pinBuf = '', pinFirst = '';
 function showLock(mode, msg) {
@@ -1539,6 +1804,7 @@ function init() {
     navigator.serviceWorker.register('sw.js').catch(function () { });
   }
   boot();
+  bcRestore();
 }
 window.__APP = { ST: ST, sync: sync, settings: settings, all: all, exportBackup: exportBackup, api: api };
 
