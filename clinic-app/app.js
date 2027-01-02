@@ -1374,7 +1374,7 @@ function importBackup(file) {
 var BC = { text: '', sent: {}, markText: '', img: null, imgName: '', prev: '', prevBlob: null, filter: 'all', ready: false };
 
 function bcDigits(phone) {
-  var d = String(phone || '').replace(/[^0-9]/g, '');
+  var d = toEnglishDigits(phone).replace(/[^0-9]/g, '');
   if (!d) return '';
   if (d.indexOf('00') === 0) d = d.slice(2);
   if (d.charAt(0) === '0') d = '20' + d.slice(1);
