@@ -1402,11 +1402,6 @@ function bcRestore() {
     if (ST.route && ST.route.name === 'send') bcRepaint();
   }).catch(function () { BC.ready = true; });
 }
-function bcFile() {
-  if (!BC.img) return null;
-  try { return new File([BC.img], BC.imgName || 'image.jpg', { type: BC.img.type || 'image/jpeg' }); }
-  catch (e) { return BC.img; }
-}
 function bcImgUrl() {
   if (!BC.img) return '';
   if (BC.prev && BC.prevBlob === BC.img) return BC.prev;
@@ -1447,7 +1442,7 @@ function bcDownloadImg() {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  toast('الصورة اتنزلت في «التنزيلات» — ارفعها من المعرض');
+  toast('الصورة اتحفظت في «التنزيلات» — ارفقها من نفس المحادثة في واتساب');
 }
 function bcCopy() {
   var t = (BC.text || '').trim();
@@ -1473,43 +1468,48 @@ function bcOpenWa(num, text) {
   a.click();
   a.remove();
 }
-function bcShare(pid) {
-  var p = get('patients', pid);
-  if (!p) return;
-  var num = bcDigits(p.phone);
-  if (!num) { toast('رقم المريض مش واضح — عدله من صفحته', true); return; }
-  var text = (BC.text || '').trim();
-  if (!text && !BC.img) { toast('اكتب الرسالة الأول', true); return; }
-  var file = bcFile();
-  var canFile = false;
-  if (file && navigator.share && navigator.canShare) {
-    try { canFile = !!navigator.canShare({ files: [file] }); } catch (e) { canFile = false; }
-  }
-  if (!canFile) {
-    if (file) bcDownloadImg();
-    bcOpenWa(num, text);
-    bcMark(pid, true);
-    bcRepaint();
-    if (file) toast('نزّلنا الصورة — ارفعها من المعرض جوه المحادثة');
-    return;
-  }
-  var data = { files: [file], text: text };
-  try { if (!navigator.canShare(data)) data = { files: [file] }; } catch (e) { data = { files: [file] }; }
-  navigator.share(data).then(function () {
-    bcMark(pid, true);
-    bcRepaint();
-  }).catch(function (e) {
-    if (e && e.name === 'AbortError') return;
-    bcDownloadImg();
-    bcOpenWa(num, text);
-    bcMark(pid, true);
-    bcRepaint();
-  });
+function bcCanNative() {
+  try { return !!(window.ClinicNative && typeof window.ClinicNative.shareToWhatsApp === 'function'); }
+  catch (e) { return false; }
+}
+function bcNativeShare(pid, num, text) {
+  var native, shareToWhatsApp, reader;
+  try {
+    native = window.ClinicNative;
+    shareToWhatsApp = native && native.shareToWhatsApp;
+  } catch (e) { return false; }
+  if (typeof shareToWhatsApp !== 'function' || !BC.img) return false;
+  try { reader = new FileReader(); } catch (e) { return false; }
+  var failed = function () {
+    toast('ماقدرتش أفتح واتساب بالصورة. استخدم «نص بس» واحفظ الصورة من الزرار فوق.', true);
+  };
+  reader.onload = function () {
+    var dataUrl = String(reader.result || '');
+    var comma = dataUrl.indexOf(',');
+    var imageBase64 = comma >= 0 ? dataUrl.slice(comma + 1) : '';
+    if (!imageBase64) { failed(); return; }
+    try {
+      var result = shareToWhatsApp.call(native, num, text, imageBase64);
+      if (result && typeof result.then === 'function') {
+        result.then(function () { bcMark(pid, true); bcRepaint(); }, failed);
+      } else if (result === false) {
+        failed();
+      } else {
+        bcMark(pid, true);
+        bcRepaint();
+      }
+    } catch (e) { failed(); }
+  };
+  reader.onerror = failed;
+  try { reader.readAsDataURL(BC.img); }
+  catch (e) { return false; }
+  return true;
 }
 function viewSend() {
   var pts = all('patients').sort(function (a, b) { return (a.name || '') < (b.name || '') ? -1 : 1; });
   var c = bcCounts();
   var hasImg = !!BC.img;
+  var hasNative = bcCanNative();
   var text = BC.text || '';
   var staleMarks = Object.keys(BC.sent).length && BC.markText !== text;
   var rows = pts.filter(function (p) {
@@ -1522,8 +1522,10 @@ function viewSend() {
     var act;
     if (!p.phone) act = '<span class="tag cancel">مفيش رقم</span>';
     else if (!num) act = '<span class="tag cancel">الرقم مش واضح</span>';
-    else if (hasImg) {
-      act = '<button class="btn sm ok" data-bc-share="' + p.id + '">صورة + واتساب</button>';
+    else if (hasImg && hasNative) {
+      act = '<button class="btn sm ok" data-bc-native="' + p.id + '">صورة + واتساب</button>';
+    } else if (hasImg) {
+      act = '<span class="bc-actions"><a class="btn sm ok" style="text-decoration:none" href="' + bcWa(num, text) + '" target="_blank" rel="noopener" data-bc-text="' + p.id + '" data-bc-num="' + num + '">واتساب</a><button class="btn sm ghost" data-bc-save="' + p.id + '">احفظ الصورة</button></span>';
     } else {
       act = '<a class="btn sm ok" style="text-decoration:none" href="' + bcWa(num, text) + '" target="_blank" rel="noopener" data-bc-text="' + p.id + '" data-bc-num="' + num + '">واتساب</a>';
     }
@@ -1533,7 +1535,7 @@ function viewSend() {
       '<span class="s">' + (num ? '<span dir="ltr">+' + num + '</span>' : (p.phone ? esc(p.phone) : 'مفيش رقم')) + '</span></span>' +
       '<span class="end"><span class="bc-line">' +
         (!num ? '' : (sent ? '<button class="tag ok" data-bc-undo="' + p.id + '">✓ اتبعت</button>' : '<span class="tag done">لسه</span>')) +
-        (num && hasImg ? '<a class="bc-mini" href="' + bcWa(num, text) + '" target="_blank" rel="noopener" data-bc-text="' + p.id + '" data-bc-num="' + num + '">نص بس</a>' : '') +
+        (num && hasImg && hasNative ? '<a class="bc-mini" href="' + bcWa(num, text) + '" target="_blank" rel="noopener" data-bc-text="' + p.id + '" data-bc-num="' + num + '">نص بس</a>' : '') +
       '</span>' + act + '</span></div>';
   }).join('');
 
@@ -1549,11 +1551,13 @@ function viewSend() {
         '<button class="btn ghost" id="bcNew">رسالة جديدة</button>' +
       '</div>' +
       '<input type="file" id="bcFile" accept="image/*" class="hidden">' +
-      (hasImg ? '<div class="bc-prev"><img src="' + bcImgUrl() + '" alt="صورة الرسالة"><div class="grow"><span class="nm">' + esc(BC.imgName || 'صورة') + '</span><span class="small muted">هتتبعت مع الرسالة</span></div></div>' +
-        '<div class="btn-row" style="margin-top:8px"><button class="btn ghost sm" id="bcImgSave">نزّل الصورة</button><button class="btn ghost sm" id="bcImgDel">شيل الصورة</button></div>' : '') +
+      (hasImg ? '<div class="bc-prev"><img src="' + bcImgUrl() + '" alt="صورة الرسالة"><div class="grow"><span class="nm">' + esc(BC.imgName || 'صورة') + '</span><span class="small muted">الصورة المختارة</span></div></div>' +
+        '<div class="btn-row" style="margin-top:8px"><button class="btn ghost sm" id="bcImgSave">احفظ الصورة</button><button class="btn ghost sm" id="bcImgDel">شيل الصورة</button></div>' : '') +
     '</div>' +
     (hasImg
-      ? '<div class="warn-box" style="margin-top:10px"><b>الصورة:</b> اللينك بياخد نص بس، فالصورة بتتبعت من قائمة «مشاركة» في الأندرويد. زرار «صورة + واتساب» بيفتح المشاركة ← اختار واتساب ← اختار المريض بنفسك من قائمة واتساب (الاسم والرقم مكتوبين في صفه). النص بيروح تعليق على الصورة لو جهازك بيدعمها، ولو مش ظهر الصقه من «انسخ النص».</div>'
+      ? (hasNative
+        ? '<div class="info-box" style="margin-top:10px">في التطبيق، زر «صورة + واتساب» بيفتح محادثة المريض بالصورة والنص. لو احتجت، استخدم «نص بس» واحفظ الصورة من الزرار فوق.</div>'
+        : '<div class="info-box" style="margin-top:10px">من الموقع: دوس «واتساب» عشان تفتح محادثة المريض والنص مكتوب. بعد كده دوس «احفظ الصورة» وارفقها من «التنزيلات» في نفس الشات.</div>')
       : '<div class="info-box" style="margin-top:10px">من غير صورة: الزرار بيفتح محادثة المريض على واتساب والرسالة مكتوبة جوه — انت بتدوس إرسال بس.</div>') +
     (staleMarks ? '<div class="warn-box" style="margin-top:10px">العلامات ✓ اللي تحت متسجلة على نص مختلف عن اللي مكتوب دلوقتي. لو دي رسالة جديدة دوس «رسالة جديدة» وتبدأ من الأول.</div>' : '') +
     '<h2 class="sec">المرضى<span class="link">اتبعت لـ ' + c.sent + ' من ' + c.ok + '</span></h2>' +
@@ -1618,8 +1622,25 @@ function bindSend(main) {
       setTimeout(function () { bcMark(a.dataset.bcText, true); bcRepaint(); }, 500);
     });
   });
-  main.querySelectorAll('[data-bc-share]').forEach(function (b) {
-    b.addEventListener('click', function () { bcShare(b.dataset.bcShare); });
+  main.querySelectorAll('[data-bc-native]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      var pid = b.dataset.bcNative;
+      var p = get('patients', pid);
+      if (!p) return;
+      var num = bcDigits(p.phone);
+      if (!num) { toast('رقم المريض مش واضح — عدله من صفحته', true); return; }
+      var text = (BC.text || '').trim();
+      if (!text && !BC.img) { toast('اكتب الرسالة الأول', true); return; }
+      if (!bcNativeShare(pid, num, text)) {
+        bcOpenWa(num, text);
+        bcDownloadImg();
+        bcMark(pid, true);
+        bcRepaint();
+      }
+    });
+  });
+  main.querySelectorAll('[data-bc-save]').forEach(function (b) {
+    b.addEventListener('click', bcDownloadImg);
   });
   main.querySelectorAll('[data-bc-undo]').forEach(function (b) {
     b.addEventListener('click', function () { bcMark(b.dataset.bcUndo, false); bcRepaint(); });

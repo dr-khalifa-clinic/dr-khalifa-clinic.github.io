@@ -1,4 +1,4 @@
-var CACHE = 'clinicapp-v4';
+var CACHE = 'clinicapp-v5';
 var ASSETS = ['./', './index.html', './app.css', './fonts.css', './app.js', './config.js', './manifest.webmanifest',
   '../9-icon-192.png', '../10-icon-512.png'];
 self.addEventListener('install', function (e) {
